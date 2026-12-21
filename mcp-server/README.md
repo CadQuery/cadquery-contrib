@@ -214,6 +214,42 @@ Export to STEP for manufacturing or STL for 3D printing:
 
 > "Export this model as a STEP file to ~/models/bracket.step"
 
+### Check a feature before exporting
+
+Changing the spacing of two holes can leave the bounding box, volume and face
+count in `inspect` unchanged. For this plate the drawing calls for 40.00 ± 0.05 mm
+between centers. Measure the circular edges on the finished top face so the
+check also catches a mistake in the placement code.
+
+```python
+import cadquery as cq
+
+pitch = 40.08
+result = (
+    cq.Workplane("XY")
+    .box(60, 40, 6)
+    .faces(">Z").workplane()
+    .pushPoints([(-pitch / 2, 0), (pitch / 2, 0)])
+    .hole(5)
+)
+
+rims = result.faces(">Z").edges("%Circle").vals()
+if len(rims) != 2:
+    raise ValueError("Expected two circular edges on top")
+spacing = (rims[0].arcCenter() - rims[1].arcCenter()).Length
+if abs(spacing - 40.0) > 0.05:
+    raise ValueError(f"Hole spacing {spacing:.2f} mm is outside tolerance")
+```
+
+Pass the script as `code` to `export` with a fresh `filename` ending in `.stl`.
+The first call returns `isError: true` and writes no STL. Change only `pitch` to
+`40.0` and retry. Check the call result before using the file, since a failed
+export can leave a previous file in place.
+
+This check runs on the CAD shape. For an optional check of the triangles
+written to disk, see the [STL readback example](https://github.com/alphadl/mesh-repair-mcp/tree/main/examples/cadquery)
+using the same plate and a second local MCP server.
+
 ## API Reference (MCP tools)
 
 ### render
