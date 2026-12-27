@@ -39,8 +39,12 @@ Project configuration in Claude Code (.mcp.json in the project root):
 
 import asyncio
 import base64
+import os
+import sys
+from io import TextIOWrapper
 from typing import Any
 
+import anyio
 from mcp.server import Server
 from mcp.server.stdio import stdio_server
 from mcp.types import Tool, TextContent, ImageContent, CallToolResult
@@ -275,9 +279,24 @@ async def _export_tool(arguments: dict[str, Any]) -> ToolResponse:
     return [TextContent(type="text", text=f"Exported to: {result.filename}")]
 
 
+def _claim_stdout():
+    """Reserve the process's stdout for MCP messages and return it as the transport.
+
+    The stdio transport sends JSON-RPC over stdout, so any other write to file
+    descriptor 1 corrupts the stream. Script output is already redirected while a
+    script runs, but CadQuery's CQGI parser print()s warnings while parsing, and OCCT
+    writes to file descriptor 1 directly from C++. Give the transport a private
+    duplicate of stdout and point file descriptor 1 (and sys.stdout) at stderr.
+    """
+    transport_fd = os.dup(1)
+    os.dup2(2, 1)
+    sys.stdout = sys.stderr
+    return anyio.wrap_file(TextIOWrapper(os.fdopen(transport_fd, "wb"), encoding="utf-8"))
+
+
 async def main():
     """Run the MCP server."""
-    async with stdio_server() as (read_stream, write_stream):
+    async with stdio_server(stdout=_claim_stdout()) as (read_stream, write_stream):
         await server.run(
             read_stream,
             write_stream,

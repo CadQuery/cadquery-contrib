@@ -417,6 +417,60 @@ class TestMCPServer:
         assert result.isError is True
         assert "Unknown tool" in result.content[0].text
 
+    def test_stdio_stream_survives_stdout_writes(self):
+        """Stray writes to stdout must not reach the JSON-RPC stream.
+
+        CQGI prints a warning while parsing `result = None`, outside the script's
+        stdout redirection, and os.write(1, ...) stands in for OCCT, which writes to
+        file descriptor 1 from C++.
+        """
+        import json
+        import queue
+        import subprocess
+        import sys
+        import threading
+
+        server_path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "cadquery_mcp_server.py")
+        code = (
+            "import os\n"
+            "os.write(1, b'raw write to fd 1\\n')\n"
+            "print('print from the script')\n"
+            "import cadquery as cq\n"
+            "result = None\n"
+            "result = cq.Workplane('XY').box(1, 2, 3)\n"
+        )
+        messages = [
+            {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {
+                "protocolVersion": "2025-06-18", "capabilities": {},
+                "clientInfo": {"name": "test", "version": "0"}}},
+            {"jsonrpc": "2.0", "method": "notifications/initialized"},
+            {"jsonrpc": "2.0", "id": 2, "method": "tools/call",
+             "params": {"name": "inspect", "arguments": {"code": code}}},
+        ]
+        proc = subprocess.Popen(
+            [sys.executable, "-u", server_path],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+            text=True,
+        )
+        lines = queue.Queue()
+        threading.Thread(target=lambda: [lines.put(line) for line in proc.stdout], daemon=True).start()
+        try:
+            for message in messages:
+                proc.stdin.write(json.dumps(message) + "\n")
+            proc.stdin.flush()
+            received = []
+            while not any('"id":2' in line for line in received):
+                received.append(lines.get(timeout=120))
+        finally:
+            proc.stdin.close()
+            proc.wait(timeout=30)
+
+        for line in received:
+            json.loads(line)  # every line on stdout must be a JSON-RPC message
+        response = json.loads(received[-1])
+        assert response["result"]["isError"] is False
+        assert "size: 3.0000" in response["result"]["content"][0]["text"]
+
 
 @pytest.mark.parametrize("image_format", ["svg", "png"])
 @pytest.mark.parametrize("multi_view", [False, True])
