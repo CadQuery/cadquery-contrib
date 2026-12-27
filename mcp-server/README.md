@@ -80,6 +80,22 @@ python -m pip install pytest
 python -m pytest test_cadquery_mcp_server.py test_mcp_assemblies.py -v
 ```
 
+## Security
+
+The server runs the Python code it receives, with the permissions of the user
+running the server. There is no sandbox. With an AI assistant, that code is
+written by a model, which can be steered by text it reads (prompt injection),
+so treat it as untrusted:
+
+- Run the server in an isolated environment, such as a container or VM, without
+  network access or credentials, and give it access only to the directories it
+  needs.
+- `export` writes to any path the server's user can write (`~` expands to that
+  user's home directory). There is no restriction to an output directory.
+- Scripts have no time limit, and while one runs the server answers no other
+  request. An endless script blocks it until it is restarted; cancelling from
+  the client has no effect.
+
 ## MCP Server Configuration
 
 ### Claude Code
